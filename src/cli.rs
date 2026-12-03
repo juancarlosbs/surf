@@ -117,6 +117,13 @@ pub enum Command {
     Eval { expr: String },
     /// Opt-in PNG screenshot (use only when visual check is required)
     Screenshot { path: Option<String> },
+    /// Started by the browser via native messaging; relays the extension bridge (not for direct use)
+    #[command(name = "native-host", hide = true)]
+    NativeHost {
+        origin: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        browser_args: Vec<String>,
+    },
     /// List open tabs
     Tabs,
     /// Switch, open, or close a tab (`surf tab 0`, `surf tab new [url]`, `surf tab close [idx]`)
@@ -140,6 +147,7 @@ pub fn parse_ref(raw: &str) -> Result<u32> {
 
 pub fn command_to_request(cmd: Command) -> Result<Request> {
     match cmd {
+        Command::NativeHost { .. } => bail!("native-host is not a browser request"),
         Command::Status => Ok(Request::Status),
         Command::Login { url } => Ok(Request::Login { url }),
         Command::Stop => Ok(Request::Stop),

@@ -1,6 +1,8 @@
 mod browser;
 mod cdp;
 mod cli;
+mod frame;
+mod native_host;
 mod protocol;
 mod session;
 mod snapshot;
@@ -20,6 +22,9 @@ async fn main() {
 
 async fn run() -> Result<()> {
     let cli = Cli::parse();
+    if let cli::Command::NativeHost { origin, .. } = &cli.command {
+        return native_host::run(&browser::surf_home_dir()?, origin.as_deref()).await;
+    }
     let cfg = Config {
         port: cli.port,
         headless: cli.headless,
