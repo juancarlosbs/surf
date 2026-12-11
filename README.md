@@ -42,7 +42,34 @@ surf run 'click @3' 'wait idle' 'snap --diff'
 
 surf drives a Chromium browser over CDP. Pick one setup:
 
-### A. surf profile (recommended)
+### A. Your everyday browser, via the surf bridge extension (recommended)
+
+Drives the Dia or Chrome you already use, with its logins and tabs. No debug flag, no second profile, no `chrome://inspect` toggle.
+
+```bash
+surf extension install          # writes ~/.surf/extension and registers the native host
+```
+
+Then, once per browser: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick `~/.surf/extension`. Keep the browser open and set the bridge in the agent environment:
+
+```bash
+export SURF_BRIDGE=dia          # or chrome; 1/auto picks the only connected browser
+surf open https://github.com
+```
+
+After upgrading surf, rerun `surf extension install` and click **Reload** on the extension; surf refuses to run against a mismatched extension version and says so.
+
+How it works: the extension uses `chrome.debugger` on the tabs surf drives. The browser starts `surf native-host` through native messaging, and each `surf` command talks to it over a unix socket (`~/.surf/bridge/<browser>.sock`). Dia reads Chrome's `NativeMessagingHosts` dir, so one install covers both.
+
+- The browser shows a "surf bridge started debugging this browser" bar while surf is attached. Clicking Cancel detaches; the next command reattaches.
+- The default session drives the focused tab of the focused window. Other sessions (`SURF_SESSION`) open their own background tab.
+- Browsers block extensions on internal pages (`chrome://`, the new tab page, the Web Store). `surf open <url>` navigates such a tab first; other commands fail with `cannot debug tab ...`.
+- `surf stop` never closes your browser in bridge mode, and `surf tab close` without an index only closes the session's own tab.
+- Security: the socket is `0600` in a `0700` dir and the native host only answers the pinned extension ID. Any process running as your user can drive your logged-in browser through it, the same trust boundary as a local debug port (which any local user can reach).
+
+Receipts (Dia 1.59, M-series mac, 200 runs): `surf eval 1` p50 3.64ms over the bridge vs 3.92ms over a direct CDP port; `surf snap` 4.36ms vs 4.04ms. First `chrome.debugger.attach` 1.3ms, then one attach per tab.
+
+### B. surf profile
 
 surf launches its own browser with a persistent profile (`~/.surf/profile`). Sign in once, with a window:
 
@@ -53,7 +80,7 @@ surf open https://github.com          # later runs reuse the cookies, headless i
 
 If `surf login` shows no window, a headless browser from an earlier run already owns the port: run `surf stop` and rerun.
 
-### B. Your everyday browser
+### C. Your everyday browser over a debug port
 
 Start it with remote debugging, then attach:
 
@@ -74,7 +101,7 @@ surf tabs
 
 ## How it works
 
-No daemon. Each `surf` command connects to the browser over CDP, runs, and exits (~1ms more than a warm daemon, see #14). The active tab and diff baselines live in `SURF_HOME/sessions/<name>.json`; a per-session file lock serializes commands of one session. `surf stop` closes the browser surf launched and never one it only attached to.
+No daemon. Each `surf` command connects to the browser over CDP (a debug port, or the bridge extension's socket), runs, and exits (~1ms more than a warm daemon, see #14). The active tab and diff baselines live in `SURF_HOME/sessions/<name>.json`; a per-session file lock serializes commands of one session. `surf stop` closes the browser surf launched and never one it only attached to.
 
 ## Parallel agents
 
@@ -90,6 +117,7 @@ surf status                                                # lists sessions
 
 ## Environment Variables
 
+- `SURF_BRIDGE` — drive your everyday browser through the bridge extension: `dia`, `chrome`, or `1`/`auto` for the only connected one; unset uses the CDP port
 - `SURF_PORT` — CDP port (default: `9222`)
 - `SURF_HEADLESS` — launch headless when auto-starting (`1`/`0`, `true`/`false`)
 - `SURF_ATTACH_ONLY` — never launch a browser, only attach (`1`/`0`)
