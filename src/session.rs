@@ -1,5 +1,6 @@
-use crate::browser::{self, LaunchPolicy};
-use crate::cdp::CdpClient;
+use crate::bridge::{self, Bridge, Selection};
+use crate::browser::{self, LaunchPolicy, Target};
+use crate::cdp::{CdpClient, is_blocked_page_error};
 use crate::protocol::{Phase, Request, ScrollDirection, SnapOptions, WaitTarget};
 use crate::snapshot::{
     build_snapshot_expr, diff_snapshots, parse_snapshot, render_interactive, render_snapshot,
@@ -44,6 +45,8 @@ pub struct Config {
     pub attach_only: bool,
     pub session: String,
     pub home_dir: PathBuf,
+    /// Raw `SURF_BRIDGE` value; see `bridge::parse_selection`.
+    pub bridge: Option<String>,
 }
 
 impl Config {
@@ -64,9 +67,119 @@ impl Config {
     }
 }
 
+enum Backend {
+    Cdp {
+        port: u16,
+    },
+    Bridge {
+        bridge: Bridge,
+        extension_version: String,
+    },
+}
+
+impl Backend {
+    async fn from_config(cfg: &Config) -> Result<Self> {
+        let browser = match bridge::parse_selection(cfg.bridge.as_deref())? {
+            Selection::Cdp => return Ok(Self::Cdp { port: cfg.port }),
+            Selection::Browser(name) => Some(name),
+            Selection::Auto => None,
+        };
+        let bridge = bridge::resolve(&cfg.home_dir, browser.as_deref()).await?;
+        let hello = bridge.call("surf.hello", json!({})).await?;
+        let extension_version = hello
+            .get("version")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        bridge::check_extension_version(&extension_version, env!("CARGO_PKG_VERSION"))?;
+        Ok(Self::Bridge {
+            bridge,
+            extension_version,
+        })
+    }
+
+    fn endpoint(&self) -> String {
+        match self {
+            Self::Cdp { port } => format!("cdp:{port}"),
+            Self::Bridge { bridge, .. } => format!("bridge:{}", bridge.browser),
+        }
+    }
+
+    fn bridge(&self) -> Option<&Bridge> {
+        match self {
+            Self::Cdp { .. } => None,
+            Self::Bridge { bridge, .. } => Some(bridge),
+        }
+    }
+
+    async fn list_tabs(&self) -> Result<Vec<Target>> {
+        match self {
+            Self::Cdp { port } => browser::list_page_targets(*port).await,
+            Self::Bridge { bridge, .. } => bridge.list_tabs().await,
+        }
+    }
+
+    async fn open_tab(&self, url: Option<&str>) -> Result<Target> {
+        match self {
+            Self::Cdp { port } => browser::open_new_tab(*port, url).await,
+            Self::Bridge { bridge, .. } => {
+                let tab = bridge
+                    .call("surf.tabs.create", json!({ "url": url }))
+                    .await?;
+                bridge::target_from_tab(tab)
+            }
+        }
+    }
+
+    async fn close_tab(&self, id: &str) -> Result<()> {
+        match self {
+            Self::Cdp { port } => browser::close_tab(*port, id).await,
+            Self::Bridge { bridge, .. } => {
+                bridge
+                    .call("surf.tabs.close", json!({ "tabId": tab_id(id)? }))
+                    .await?;
+                Ok(())
+            }
+        }
+    }
+
+    async fn activate_tab(&self, id: &str) -> Result<()> {
+        match self {
+            Self::Cdp { port } => browser::activate_tab(*port, id).await,
+            Self::Bridge { bridge, .. } => {
+                bridge
+                    .call("surf.tabs.activate", json!({ "tabId": tab_id(id)? }))
+                    .await?;
+                Ok(())
+            }
+        }
+    }
+
+    async fn connect(&self, target: &Target) -> Result<CdpClient> {
+        match self {
+            Self::Cdp { .. } => {
+                let ws_url = target
+                    .web_socket_debugger_url
+                    .as_deref()
+                    .ok_or_else(|| anyhow!("target {} has no webSocketDebuggerUrl", target.id))?;
+                CdpClient::connect(ws_url).await
+            }
+            Self::Bridge { bridge, .. } => {
+                CdpClient::connect_bridge(&bridge.socket, tab_id(&target.id)?).await
+            }
+        }
+    }
+}
+
+fn tab_id(id: &str) -> Result<u64> {
+    id.parse()
+        .map_err(|_| anyhow!("bridge tab id {id:?} is not a number"))
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct PersistedState {
-    port: u16,
+    #[serde(default)]
+    endpoint: String,
     active_target_id: Option<String>,
     last_snapshots: HashMap<String, String>,
 }
@@ -111,11 +224,13 @@ pub async fn run(cfg: &Config, req: Request) -> Result<Outcome> {
         .with_context(|| format!("failed to create {}", cfg.sessions_dir().display()))?;
     let _session_lock = lock_file(&cfg.lock_path())?;
 
-    let mut state = SessionState::new(cfg);
+    let backend = Backend::from_config(cfg).await?;
+    let endpoint = backend.endpoint();
+    let mut state = SessionState::new(cfg, backend);
     let saved = std::fs::read(cfg.state_path())
         .ok()
         .and_then(|raw| serde_json::from_slice::<PersistedState>(&raw).ok())
-        .filter(|saved| saved.port == cfg.port);
+        .filter(|saved| saved.endpoint == endpoint);
     if let Some(saved) = saved {
         state.active_target_id = saved.active_target_id;
         state.last_snapshots = saved.last_snapshots;
@@ -124,7 +239,7 @@ pub async fn run(cfg: &Config, req: Request) -> Result<Outcome> {
     let result = state.handle(req).await;
 
     let saved = PersistedState {
-        port: cfg.port,
+        endpoint,
         active_target_id: state.active_target_id.take(),
         last_snapshots: std::mem::take(&mut state.last_snapshots),
     };
@@ -139,6 +254,7 @@ pub async fn run(cfg: &Config, req: Request) -> Result<Outcome> {
 }
 
 struct SessionState {
+    backend: Backend,
     port: u16,
     headless: bool,
     attach_only: bool,
@@ -169,8 +285,9 @@ fn action_snap_opts(diff: bool) -> SnapOptions {
 }
 
 impl SessionState {
-    fn new(cfg: &Config) -> Self {
+    fn new(cfg: &Config, backend: Backend) -> Self {
         Self {
+            backend,
             port: cfg.port,
             headless: cfg.headless,
             attach_only: cfg.attach_only,
@@ -190,6 +307,9 @@ impl SessionState {
     }
 
     async fn ensure_browser(&mut self, headless: bool) -> Result<()> {
+        if self.backend.bridge().is_some() {
+            return Ok(());
+        }
         let policy = LaunchPolicy {
             headless,
             ..self.launch_policy()
@@ -263,27 +383,57 @@ impl SessionState {
         self.cdp = None;
         self.ensure_browser(self.headless).await?;
 
-        let targets = browser::list_page_targets(self.port).await?;
+        let targets = self.backend.list_tabs().await?;
         let active = self
             .active_target_id
             .as_ref()
             .and_then(|active_id| targets.iter().find(|t| &t.id == active_id))
             .cloned();
-        let target = match active {
-            Some(target) => target,
-            None if self.session == DEFAULT_SESSION && !targets.is_empty() => targets[0].clone(),
-            None => browser::open_new_tab(self.port, Some("about:blank")).await?,
+        let focused = targets.iter().find(|t| t.active).or(targets.first());
+        let target = match (active, focused) {
+            (Some(target), _) => target,
+            (None, Some(focused)) if self.session == DEFAULT_SESSION => focused.clone(),
+            _ => self.backend.open_tab(Some("about:blank")).await?,
         };
 
-        let ws_url = target
-            .web_socket_debugger_url
-            .clone()
-            .ok_or_else(|| anyhow!("target {} has no webSocketDebuggerUrl", target.id))?;
-
-        self.cdp = Some(CdpClient::connect(&ws_url).await?);
+        self.cdp = Some(self.backend.connect(&target).await?);
         self.active_target_id = Some(target.id);
         self.mark("cdp_discover", start);
         Ok(self.cdp.as_ref().expect("cdp initialized"))
+    }
+
+    fn sessions_line(&self) -> String {
+        self.session_names()
+            .into_iter()
+            .map(|name| {
+                if name == self.session {
+                    format!("*{name}")
+                } else {
+                    name
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Browsers refuse `chrome.debugger` on internal pages (Phase 0 receipt: "Cannot access a
+    /// chrome:// URL"), so the bridge navigates such a tab with chrome.tabs, then attaches.
+    async fn navigate_blocked_tab(&mut self, url: &str) -> Result<()> {
+        let id = self
+            .active_target_id
+            .clone()
+            .ok_or_else(|| anyhow!("no active tab to navigate"))?;
+        let bridge = self.backend.bridge().expect("only called in bridge mode");
+        bridge
+            .call(
+                "surf.tabs.update",
+                json!({ "tabId": tab_id(&id)?, "url": url }),
+            )
+            .await?;
+        self.cdp = None;
+        let cdp = self.ensure_cdp().await?;
+        cdp.wait_ready(10_000).await?;
+        cdp.eval_value("document.readyState").await.map(drop)
     }
 
     async fn take_snap(&mut self, opts: &SnapOptions) -> Result<String> {
@@ -345,6 +495,25 @@ impl SessionState {
 
     async fn handle(&mut self, req: Request) -> Result<String> {
         match req {
+            Request::Status if self.backend.bridge().is_some() => {
+                let Backend::Bridge {
+                    bridge,
+                    extension_version,
+                } = &self.backend
+                else {
+                    unreachable!("guarded by bridge().is_some()")
+                };
+                let tabs = bridge.list_tabs().await?;
+                Ok(format!(
+                    "transport: bridge ({}, extension v{extension_version})\nsocket: {}\ntabs: {}\nsession: {}\nactive_tab: {}\nsessions: {}\n",
+                    bridge.browser,
+                    bridge.socket.display(),
+                    tabs.len(),
+                    self.session,
+                    self.active_target_id.as_deref().unwrap_or("none"),
+                    self.sessions_line(),
+                ))
+            }
             Request::Status => {
                 let ver = browser::get_version(self.port).await.ok();
                 let tabs = browser::list_page_targets(self.port)
@@ -356,18 +525,7 @@ impl SessionState {
                     "not running (will auto-launch)"
                 };
                 let browser_info = ver.map(|v| v.browser).unwrap_or_else(|| not_running.into());
-                let sessions = self
-                    .session_names()
-                    .into_iter()
-                    .map(|name| {
-                        if name == self.session {
-                            format!("*{name}")
-                        } else {
-                            name
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let sessions = self.sessions_line();
                 Ok(format!(
                     "cdp_port: {}\nattach_only: {}\nbrowser: {}\nlaunched_by_surf: {}\ntabs: {}\nsession: {}\nactive_tab: {}\nsessions: {sessions}\n",
                     self.port,
@@ -379,6 +537,9 @@ impl SessionState {
                     self.session,
                     self.active_target_id.as_deref().unwrap_or("none")
                 ))
+            }
+            Request::Stop if self.backend.bridge().is_some() => {
+                Ok("bridge mode: surf never closes your browser\n".into())
             }
             Request::Stop => {
                 let Some(LaunchedBrowser { pid, .. }) = self.launched_browser() else {
@@ -404,7 +565,12 @@ impl SessionState {
                 let normalized = normalize_url(&url);
                 let cdp = self.ensure_cdp().await?;
                 let start = Instant::now();
-                cdp.navigate(&normalized).await?;
+                match cdp.navigate(&normalized).await {
+                    Err(err) if self.backend.bridge().is_some() && is_blocked_page_error(&err) => {
+                        self.navigate_blocked_tab(&normalized).await?
+                    }
+                    other => other?,
+                }
                 self.mark("navigate", start);
                 let key = self.baseline_key();
                 self.last_snapshots.remove(&key);
@@ -541,7 +707,7 @@ impl SessionState {
             }
             Request::Tabs => {
                 self.ensure_browser(self.headless).await?;
-                let tabs = browser::list_page_targets(self.port).await?;
+                let tabs = self.backend.list_tabs().await?;
                 let mut out = String::new();
                 for (i, t) in tabs.iter().enumerate() {
                     let marker = if self.active_target_id.as_deref() == Some(&t.id) {
@@ -554,14 +720,23 @@ impl SessionState {
                 Ok(out)
             }
             Request::TabSwitch { index } => {
-                let tabs = browser::list_page_targets(self.port).await?;
+                let tabs = self.backend.list_tabs().await?;
                 let target = tabs.get(index).ok_or_else(|| {
                     anyhow!("tab_index={index} out of range (open tabs: {})", tabs.len())
                 })?;
-                browser::activate_tab(self.port, &target.id).await?;
+                self.backend.activate_tab(&target.id).await?;
                 self.active_target_id = Some(target.id.clone());
                 self.cdp = None;
                 self.take_snap(&SnapOptions::default()).await
+            }
+            Request::Login { url } if self.backend.bridge().is_some() => {
+                let snap = Box::pin(self.handle(Request::TabNew { url })).await?;
+                if let Some(id) = self.active_target_id.clone() {
+                    self.backend.activate_tab(&id).await?;
+                }
+                Ok(format!(
+                    "bridge mode drives your own browser profile: sign in in the tab just focused; nothing else to set up.\n{snap}"
+                ))
             }
             Request::Login { url } => {
                 self.ensure_browser(false).await?;
@@ -575,7 +750,7 @@ impl SessionState {
             Request::TabNew { url } => {
                 self.ensure_browser(self.headless).await?;
                 let normalized = url.as_deref().map(normalize_url);
-                let target = browser::open_new_tab(self.port, normalized.as_deref()).await?;
+                let target = self.backend.open_tab(normalized.as_deref()).await?;
                 let url_ignored = target.url.is_empty() || target.url == "about:blank";
                 self.active_target_id = Some(target.id);
                 self.cdp = None;
@@ -592,18 +767,14 @@ impl SessionState {
                 self.take_snap(&SnapOptions::default()).await
             }
             Request::TabClose { index } => {
-                let tabs = browser::list_page_targets(self.port).await?;
-                let target = match index {
-                    Some(i) => tabs.get(i).ok_or_else(|| {
-                        anyhow!("tab_index={i} out of range (open tabs: {})", tabs.len())
-                    })?,
-                    None => tabs
-                        .iter()
-                        .find(|t| self.active_target_id.as_deref() == Some(&t.id))
-                        .or_else(|| tabs.first())
-                        .ok_or_else(|| anyhow!("no open tabs"))?,
-                };
-                browser::close_tab(self.port, &target.id).await?;
+                let tabs = self.backend.list_tabs().await?;
+                let target = pick_tab_to_close(
+                    &tabs,
+                    index,
+                    self.active_target_id.as_deref(),
+                    self.backend.bridge().is_some(),
+                )?;
+                self.backend.close_tab(&target.id).await?;
                 self.last_snapshots.remove(&target.id);
                 if self.active_target_id.as_deref() == Some(&target.id) {
                     self.active_target_id = None;
@@ -823,9 +994,75 @@ fn decode_base64(input: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Without an index, closes this session's tab. In the user's own browser (bridge) it never
+/// falls back to another tab: that could be a page with unsaved work.
+fn pick_tab_to_close<'a>(
+    tabs: &'a [Target],
+    index: Option<usize>,
+    session_tab: Option<&str>,
+    user_browser: bool,
+) -> Result<&'a Target> {
+    if let Some(i) = index {
+        return tabs
+            .get(i)
+            .ok_or_else(|| anyhow!("tab_index={i} out of range (open tabs: {})", tabs.len()));
+    }
+    if let Some(tab) = tabs.iter().find(|t| session_tab == Some(t.id.as_str())) {
+        return Ok(tab);
+    }
+    if user_browser {
+        bail!("this session has no tab of its own to close; pass an index (see `surf tabs`)");
+    }
+    tabs.first().ok_or_else(|| anyhow!("no open tabs"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tab(id: &str) -> Target {
+        Target {
+            id: id.into(),
+            title: format!("tab {id}"),
+            url: String::new(),
+            target_type: "page".into(),
+            web_socket_debugger_url: None,
+            active: false,
+        }
+    }
+
+    #[test]
+    fn tab_close_without_index_closes_the_session_tab() {
+        let tabs = [tab("1"), tab("2")];
+        assert_eq!(
+            pick_tab_to_close(&tabs, None, Some("2"), true).unwrap().id,
+            "2"
+        );
+        assert_eq!(
+            pick_tab_to_close(&tabs, Some(0), None, true).unwrap().id,
+            "1"
+        );
+    }
+
+    #[test]
+    fn tab_close_never_guesses_a_tab_in_the_users_own_browser() {
+        let tabs = [tab("1"), tab("2")];
+        let err = pick_tab_to_close(&tabs, None, None, true).unwrap_err();
+        assert!(format!("{err}").contains("pass an index"), "{err}");
+        let err = pick_tab_to_close(&tabs, None, Some("gone"), true).unwrap_err();
+        assert!(format!("{err}").contains("pass an index"), "{err}");
+    }
+
+    #[test]
+    fn tab_close_keeps_first_tab_fallback_for_a_surf_launched_browser() {
+        let tabs = [tab("1"), tab("2")];
+        assert_eq!(pick_tab_to_close(&tabs, None, None, false).unwrap().id, "1");
+        let err = pick_tab_to_close(&tabs, Some(5), None, false).unwrap_err();
+        assert!(
+            format!("{err}").contains("tab_index=5 out of range (open tabs: 2)"),
+            "{err}"
+        );
+    }
 
     #[test]
     fn session_names_are_validated() {

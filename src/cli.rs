@@ -28,6 +28,11 @@ pub struct Cli {
     #[arg(long, env = "SURF_SESSION", default_value = "default", global = true)]
     pub session: String,
 
+    /// Drive your everyday browser through the surf bridge extension instead of a CDP port:
+    /// a browser name (dia, chrome), or 1/auto for the only connected one (env: SURF_BRIDGE)
+    #[arg(long, env = "SURF_BRIDGE", global = true)]
+    pub bridge: Option<String>,
+
     /// Print total and per-phase/per-step timing to stderr
     #[arg(long, default_value_t = false, global = true)]
     pub timing: bool,

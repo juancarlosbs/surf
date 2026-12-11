@@ -35,6 +35,9 @@ pub fn install(home: &Path, exe: &Path, host_dirs: &[PathBuf]) -> Result<Install
         shell_quote(&exe.to_string_lossy())
     );
     write_executable(&wrapper, script.as_bytes())?;
+    let bridge_dir = home.join("bridge");
+    std::fs::set_permissions(&bridge_dir, std::fs::Permissions::from_mode(0o700))
+        .with_context(|| format!("failed to restrict {}", bridge_dir.display()))?;
 
     let host_manifest = json!({
         "name": HOST_NAME,
@@ -189,8 +192,9 @@ mod tests {
         install(&home, &fake_exe, &[]).unwrap();
 
         let wrapper = home.join("bridge/host.sh");
-        let mode = std::fs::metadata(&wrapper).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o700);
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&wrapper), 0o700);
+        assert_eq!(mode(&home.join("bridge")), 0o700);
         let out = std::process::Command::new(&wrapper)
             .arg("chrome-extension://x/")
             .env_remove("SURF_HOME")

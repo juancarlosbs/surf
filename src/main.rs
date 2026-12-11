@@ -1,3 +1,4 @@
+mod bridge;
 mod browser;
 mod cdp;
 mod cli;
@@ -44,6 +45,7 @@ async fn run() -> Result<()> {
         attach_only: cli.attach_only,
         session: cli.session,
         home_dir: browser::surf_home_dir()?,
+        bridge: cli.bridge,
     };
     let req = command_to_request(cli.command)?;
     let outcome = session::run(&cfg, req).await?;

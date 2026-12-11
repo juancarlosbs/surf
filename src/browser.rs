@@ -26,6 +26,9 @@ pub struct Target {
     #[serde(rename = "type")]
     pub target_type: String,
     pub web_socket_debugger_url: Option<String>,
+    /// Focused tab of the focused window; only the extension bridge reports it.
+    #[serde(default)]
+    pub active: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
