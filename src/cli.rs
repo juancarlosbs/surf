@@ -28,12 +28,27 @@ pub struct Cli {
     #[arg(long, env = "SURF_SESSION", default_value = "default", global = true)]
     pub session: String,
 
+    /// Drive your everyday browser through the surf bridge extension instead of a CDP port:
+    /// a browser name (dia, chrome), or 1/auto for the only connected one (env: SURF_BRIDGE)
+    #[arg(long, env = "SURF_BRIDGE", global = true)]
+    pub bridge: Option<String>,
+
     /// Print total and per-phase/per-step timing to stderr
     #[arg(long, default_value_t = false, global = true)]
     pub timing: bool,
 
     #[command(subcommand)]
     pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ExtensionAction {
+    /// Write the unpacked extension and register the native host (safe to rerun)
+    Install {
+        /// Native messaging host dir to register in (default: Chrome's, which Dia also reads)
+        #[arg(long = "host-dir", hide = true)]
+        host_dirs: Vec<std::path::PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -117,6 +132,18 @@ pub enum Command {
     Eval { expr: String },
     /// Opt-in PNG screenshot (use only when visual check is required)
     Screenshot { path: Option<String> },
+    /// Set up the extension bridge that drives your everyday Dia/Chrome without a debug port
+    Extension {
+        #[command(subcommand)]
+        action: ExtensionAction,
+    },
+    /// Started by the browser via native messaging; relays the extension bridge (not for direct use)
+    #[command(name = "native-host", hide = true)]
+    NativeHost {
+        origin: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        browser_args: Vec<String>,
+    },
     /// List open tabs
     Tabs,
     /// Switch, open, or close a tab (`surf tab 0`, `surf tab new [url]`, `surf tab close [idx]`)
@@ -140,6 +167,9 @@ pub fn parse_ref(raw: &str) -> Result<u32> {
 
 pub fn command_to_request(cmd: Command) -> Result<Request> {
     match cmd {
+        Command::NativeHost { .. } | Command::Extension { .. } => {
+            bail!("not a browser request")
+        }
         Command::Status => Ok(Request::Status),
         Command::Login { url } => Ok(Request::Login { url }),
         Command::Stop => Ok(Request::Stop),

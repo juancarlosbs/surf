@@ -47,6 +47,7 @@ tar -xzf "$tmp/$archive" -C "$tmp"
 mkdir -p "$install_dir"
 install -m 755 "$tmp/surf-$target/surf" "$install_dir/surf"
 echo "surf: installed $("$install_dir/surf" --version) to $install_dir/surf"
+echo "surf: to drive your everyday Dia/Chrome, run: surf extension install"
 
 case ":$PATH:" in
     *":$install_dir:"*) ;;
