@@ -23,24 +23,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-run() {
-    local rc=0 out
-    out=$("$surf" "$@" 2>&1) || rc=$?
-    printf '%s' "$out"
-    if ((rc != 0)); then printf '\n[surf %s exited %d]' "$*" "$rc"; fi
-}
-
-failures=0
-check() {
-    local name=$1 out=$2 needle=$3 mode=${4:-contains}
-    if [[ $mode == contains && $out == *"$needle"* ]] || [[ $mode == absent && $out != *"$needle"* ]]; then
-        echo "ok   $name"
-    else
-        echo "FAIL $name: expected output to be $mode \"$needle\""
-        echo "$out" | sed 's/^/     | /'
-        failures=$((failures + 1))
-    fi
-}
+source "$repo/scripts/e2e-lib.sh"
 
 out=$(run --attach open "$fixtures/form.html")
 check "attach-only fails fast" "$out" "no CDP browser listening on 127.0.0.1:$port"
@@ -140,8 +123,4 @@ check "stop leaves a browser surf did not launch" "$out" "left it running"
 out=$(run --attach eval "1+2")
 check "browser still up after refused stop" "$out" "3"
 
-if ((failures > 0)); then
-    echo "$failures e2e check(s) failed"
-    exit 1
-fi
-echo "all e2e checks passed"
+finish

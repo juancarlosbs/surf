@@ -38,3 +38,21 @@ jobs:
         run: google-chrome --headless=new --disable-gpu --dump-dom about:blank >/dev/null
       - name: e2e
         run: SURF_BROWSER="$(command -v google-chrome)" scripts/e2e.sh
+
+  e2e-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Allow Chrome sandbox (Ubuntu 24.04 restricts unprivileged user namespaces)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: cargo build
+      - name: Install Chrome for Testing (branded Chrome ignores --load-extension)
+        run: |
+          chrome=$(npx -y @puppeteer/browsers install chrome@stable --path "$RUNNER_TEMP/cft" | awk '{print $2}')
+          echo "SURF_E2E_CHROME=$chrome" >> "$GITHUB_ENV"
+      - name: Warm Chrome (fresh runner disks make the first launch take up to ~26s)
+        run: '"$SURF_E2E_CHROME" --headless=new --disable-gpu --dump-dom about:blank >/dev/null'
+      - name: e2e bridge
+        run: scripts/e2e-bridge.sh

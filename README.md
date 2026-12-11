@@ -50,7 +50,7 @@ Drives the Dia or Chrome you already use, with its logins and tabs. No debug fla
 surf extension install          # writes ~/.surf/extension and registers the native host
 ```
 
-Then, once per browser: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick `~/.surf/extension`. Keep the browser open and set the bridge in the agent environment:
+Then, once per browser: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick `~/.surf/extension` (the macOS folder picker hides dot folders: press ⌘⇧G and paste the path). Keep the browser open and set the bridge in the agent environment:
 
 ```bash
 export SURF_BRIDGE=dia          # or chrome; 1/auto picks the only connected browser
@@ -64,6 +64,7 @@ How it works: the extension uses `chrome.debugger` on the tabs surf drives. The 
 - The browser shows a "surf bridge started debugging this browser" bar while surf is attached. Clicking Cancel detaches; the next command reattaches.
 - The default session drives the focused tab of the focused window. Other sessions (`SURF_SESSION`) open their own background tab.
 - Browsers block extensions on internal pages (`chrome://`, the new tab page, the Web Store). `surf open <url>` navigates such a tab first; other commands fail with `cannot debug tab ...`.
+- Closing every browser window drops the bridge and surf reports `no extension bridge connected`. If it stays down after you reopen a window, click Reload on the extension.
 - `surf stop` never closes your browser in bridge mode, and `surf tab close` without an index only closes the session's own tab.
 - Security: the socket is `0600` in a `0700` dir and the native host only answers the pinned extension ID. Any process running as your user can drive your logged-in browser through it, the same trust boundary as a local debug port (which any local user can reach).
 

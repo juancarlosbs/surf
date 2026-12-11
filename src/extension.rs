@@ -89,7 +89,7 @@ pub fn run_install(home: &Path, host_dirs: Vec<PathBuf>) -> Result<String> {
         "surf bridge installed\n  extension: {ext}\n{manifests}\n\
          next, once per browser (Dia, Chrome):\n  \
          1. open chrome://extensions and turn on Developer mode\n  \
-         2. click Load unpacked and pick {ext}\n  \
+         2. click Load unpacked and pick {ext}\n     (the folder picker hides dot folders: press Cmd+Shift+G and paste the path)\n  \
          3. after upgrading surf, rerun `surf extension install` and click Reload on the extension\n\
          then: SURF_BRIDGE=dia surf open https://example.com   (or SURF_BRIDGE=chrome)\n",
         ext = out.extension_dir.display(),
