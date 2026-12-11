@@ -37,6 +37,16 @@ pub struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ExtensionAction {
+    /// Write the unpacked extension and register the native host (safe to rerun)
+    Install {
+        /// Native messaging host dir to register in (default: Chrome's, which Dia also reads)
+        #[arg(long = "host-dir", hide = true)]
+        host_dirs: Vec<std::path::PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum Command {
     /// Show browser and session status
     Status,
@@ -117,6 +127,11 @@ pub enum Command {
     Eval { expr: String },
     /// Opt-in PNG screenshot (use only when visual check is required)
     Screenshot { path: Option<String> },
+    /// Set up the extension bridge that drives your everyday Dia/Chrome without a debug port
+    Extension {
+        #[command(subcommand)]
+        action: ExtensionAction,
+    },
     /// Started by the browser via native messaging; relays the extension bridge (not for direct use)
     #[command(name = "native-host", hide = true)]
     NativeHost {
@@ -147,7 +162,9 @@ pub fn parse_ref(raw: &str) -> Result<u32> {
 
 pub fn command_to_request(cmd: Command) -> Result<Request> {
     match cmd {
-        Command::NativeHost { .. } => bail!("native-host is not a browser request"),
+        Command::NativeHost { .. } | Command::Extension { .. } => {
+            bail!("not a browser request")
+        }
         Command::Status => Ok(Request::Status),
         Command::Login { url } => Ok(Request::Login { url }),
         Command::Stop => Ok(Request::Stop),

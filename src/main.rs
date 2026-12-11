@@ -1,6 +1,7 @@
 mod browser;
 mod cdp;
 mod cli;
+mod extension;
 mod frame;
 mod native_host;
 mod protocol;
@@ -22,8 +23,20 @@ async fn main() {
 
 async fn run() -> Result<()> {
     let cli = Cli::parse();
-    if let cli::Command::NativeHost { origin, .. } = &cli.command {
-        return native_host::run(&browser::surf_home_dir()?, origin.as_deref()).await;
+    match cli.command {
+        cli::Command::NativeHost { origin, .. } => {
+            return native_host::run(&browser::surf_home_dir()?, origin.as_deref()).await;
+        }
+        cli::Command::Extension {
+            action: cli::ExtensionAction::Install { host_dirs },
+        } => {
+            print!(
+                "{}",
+                extension::run_install(&browser::surf_home_dir()?, host_dirs)?
+            );
+            return Ok(());
+        }
+        _ => {}
     }
     let cfg = Config {
         port: cli.port,
