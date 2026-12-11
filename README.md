@@ -116,6 +116,28 @@ surf status                                                # lists sessions
 
 `default` keeps using the browser's current tab, which is what you want when attaching to your everyday browser. Other sessions open a dedicated tab on first use and reopen one if it was closed. All sessions share one browser.
 
+## Benchmarks
+
+Same agent, same model, same task, two browser tools: surf (bridge mode) vs Claude in Chrome, both driving the same logged-in Dia 1.59. Each run is `claude -p --model sonnet --output-format json` with only one browser tool allowed; numbers are medians of 3 runs, read from the JSON (`duration_ms`, `num_turns`, `usage`, `total_cost_usd`). All 12 runs answered correctly.
+
+| Task | Tool | Time | Turns | Total tokens | Output tokens | Cost |
+|---|---|---|---|---|---|---|
+| Form: type "hello", click Go, read the changed text | **surf** | **3.4s** | **2** | **64k** | **149** | **$0.019** |
+| | Claude in Chrome | 18.3s | 11 | 192k | 1,046 | $0.139 |
+| Hacker News: open the 2nd story's comments, read the first author | **surf** | **10.8s** | **6** | **195k** | **798** | **$0.033** |
+| | Claude in Chrome | 21.9s | 10 | 299k | 1,246 | $0.163 |
+
+Where the gap comes from: turns. `surf run` did open + fill + click + read in one command; a tool-per-action interface pays one model turn per step, and every turn resends the context. The gap shrinks on dense pages, because a full snapshot is large there too:
+
+| Page read (chars) | Claude in Chrome `read_page` | surf |
+|---|---|---|
+| Hacker News, everything | 19,141 | 12,789 (`snap`: 8,708 refs + 4,081 text) |
+| Hacker News, interactive only | 8,910 | 8,708 refs (150-element cap) |
+| Hacker News, one story | `find` | 318 (`snap --filter Nix`) |
+| After an action | page re-read | 13 (`scroll down`), ~40 typical (`--diff`) |
+
+Caveats: measured with this feature's spike prototype (same CLI surface and transport); n=3 per cell; dollar cost swings with prompt-cache state (the first run per tool pays the cache write), so total tokens is the steadier metric. Transport latency is not the difference: both tools use native messaging + `chrome.debugger`, and surf measures ~4ms per command either way.
+
 ## Environment Variables
 
 - `SURF_BRIDGE` — drive your everyday browser through the bridge extension: `dia`, `chrome`, or `1`/`auto` for the only connected one; unset uses the CDP port
