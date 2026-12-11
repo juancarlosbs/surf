@@ -1,6 +1,6 @@
 use crate::native_host::EXTENSION_ORIGIN;
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -17,12 +17,11 @@ pub struct Installed {
 /// host in each of `host_dirs`. Safe to rerun: every file is overwritten with the same content.
 pub fn install(home: &Path, exe: &Path, host_dirs: &[PathBuf]) -> Result<Installed> {
     let extension_dir = home.join("extension");
-    let mut manifest: Value = serde_json::from_str(MANIFEST_JSON)?;
-    manifest["version"] = json!(env!("CARGO_PKG_VERSION"));
     write(
         &extension_dir.join("manifest.json"),
-        &serde_json::to_vec_pretty(&manifest)?,
+        MANIFEST_JSON.as_bytes(),
     )?;
+
     write(
         &extension_dir.join("background.js"),
         BACKGROUND_JS.as_bytes(),
@@ -144,6 +143,16 @@ mod tests {
 
     fn read_json(path: &Path) -> Value {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn repo_extension_manifest_version_matches_cargo() {
+        let manifest: Value = serde_json::from_str(MANIFEST_JSON).unwrap();
+        assert_eq!(
+            manifest["version"],
+            env!("CARGO_PKG_VERSION"),
+            "bump extension/manifest.json together with Cargo.toml"
+        );
     }
 
     #[test]

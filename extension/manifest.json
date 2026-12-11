@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "surf bridge",
-  "version": "0.0.0",
+  "version": "0.2.0",
   "description": "Lets the surf CLI drive this browser's tabs (chrome.debugger) through a local native host.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjQG7mlqNw1RPiLLR1u8Kz6a2iDqgvPT9bDfcfYMIPVQBCDjHuuQvEAE3UoaiyY6eLS9/Qn8r+wwUeFOBcPEomLklFDlviODKcQoIV7+tmkyofUwsxYMRBOlMf2KKr6VukMtmm4HiWcIytCuJy6kBXhthKIgzTvrwuQd6Zl2xkHQ7srmILhmrZq/uK3sb5IXtuNz9YXfd3lC4/BvIKbS7jAOhHTKL91/Zunbon26k/MaYLvMQ1aSHKcQ3sUFaxyF+xYpHjqfg9pPDPsLO1svJwrjKNSOV1Kvfxb+s1Kqyrs7pFRpfFgtq05Ubbuc3q4KUxe9+YtK+U1gFOsVlWd2t0QIDAQAB",
   "permissions": [

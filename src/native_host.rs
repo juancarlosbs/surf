@@ -290,7 +290,7 @@ async fn serve_client(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::frame::{FrameLimit, read_frame, write_frame};
     use serde_json::{Value, json};
@@ -302,6 +302,25 @@ mod tests {
         name: "test",
         bytes: 1 << 20,
     };
+
+    /// Leaves a socket file nobody listens on. On macOS a process forked by a parallel test can
+    /// briefly inherit the listener (no atomic SOCK_CLOEXEC), so wait until it is really dead.
+    pub(crate) async fn make_stale_socket(path: &Path) {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        drop(std::os::unix::net::UnixListener::bind(path).unwrap());
+        for _ in 0..200 {
+            if UnixStream::connect(path).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!(
+            "stale socket {} still accepts connections after 2s",
+            path.display()
+        );
+    }
 
     fn temp_socket(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("surf-nh-{}-{name}", std::process::id()));
@@ -377,7 +396,7 @@ mod tests {
     #[tokio::test]
     async fn replaces_a_stale_socket_file() {
         let sock = temp_socket("stale");
-        drop(bind_socket(&sock).await.unwrap());
+        make_stale_socket(&sock).await;
         assert!(sock.exists(), "dropped listener leaves the file behind");
         bind_socket(&sock).await.unwrap();
     }

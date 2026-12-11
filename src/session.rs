@@ -89,7 +89,7 @@ impl Backend {
         let extension_version = hello
             .get("version")
             .and_then(Value::as_str)
-            .unwrap_or("unknown")
+            .unwrap_or_default()
             .to_string();
         bridge::check_extension_version(&extension_version, env!("CARGO_PKG_VERSION"))?;
         Ok(Self::Bridge {

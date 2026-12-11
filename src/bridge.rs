@@ -173,6 +173,11 @@ fn tab_to_target(tab: TabInfo) -> Target {
 }
 
 pub fn check_extension_version(extension: &str, surf: &str) -> Result<()> {
+    if extension.is_empty() {
+        bail!(
+            "an outdated surf bridge extension is connected (it reports no version): remove it on chrome://extensions, run `surf extension install`, and Load unpacked the folder it prints"
+        );
+    }
     if extension != surf {
         bail!(
             "extension v{extension} != surf v{surf}: rerun `surf extension install` and click Reload on the surf bridge extension (chrome://extensions)"
@@ -185,6 +190,7 @@ pub fn check_extension_version(extension: &str, surf: &str) -> Result<()> {
 pub(crate) mod tests {
     use super::*;
     use crate::frame::{FrameLimit, read_frame, write_frame};
+    use crate::native_host::tests::make_stale_socket;
     use serde_json::json;
     use tokio::net::UnixListener;
 
@@ -259,7 +265,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn stale_socket_says_host_not_running() {
         let home = temp_home("stale");
-        drop(UnixListener::bind(home.join("bridge/dia.sock")).unwrap());
+        make_stale_socket(&home.join("bridge/dia.sock")).await;
         let err = resolve(&home, Some("dia")).await.err().unwrap();
         assert!(
             format!("{err:#}").contains("host not running (stale socket)"),
@@ -277,7 +283,7 @@ pub(crate) mod tests {
         );
 
         fake_host(&home.join("bridge/dia.sock"), |_| json!({"result": {}}));
-        drop(UnixListener::bind(home.join("bridge/old.sock")).unwrap());
+        make_stale_socket(&home.join("bridge/old.sock")).await;
         assert_eq!(resolve(&home, None).await.unwrap().browser, "dia");
 
         fake_host(&home.join("bridge/chrome.sock"), |_| json!({"result": {}}));
@@ -330,6 +336,14 @@ pub(crate) mod tests {
         assert_eq!((tabs[1].id.as_str(), tabs[1].active), ("12", true));
         assert_eq!(tabs[0].url, "https://a.test/");
         assert!(tabs[0].web_socket_debugger_url.is_none());
+    }
+
+    #[test]
+    fn missing_version_points_at_an_outdated_extension() {
+        let err = check_extension_version("", "0.3.0").unwrap_err();
+        let msg = format!("{err}");
+        assert!(msg.contains("outdated surf bridge extension"), "{msg}");
+        assert!(msg.contains("Load unpacked"), "{msg}");
     }
 
     #[test]
