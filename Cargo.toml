@@ -3,6 +3,7 @@ name = "surf"
 version = "0.3.0"
 edition = "2024"
 description = "Fast, ultra-low-token browser automation daemon & CLI for AI agents via CDP"
+license = "MIT"
 
 [[bin]]
 name = "surf"

@@ -157,3 +157,7 @@ cargo build && scripts/e2e.sh   # headless browser on an isolated port/profile (
 ```
 
 CI runs both on every PR.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
