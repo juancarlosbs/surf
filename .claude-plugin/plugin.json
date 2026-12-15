@@ -8,5 +8,6 @@
   },
   "homepage": "https://github.com/juancarlosbs/surf",
   "repository": "https://github.com/juancarlosbs/surf",
+  "license": "MIT",
   "keywords": ["browser", "automation", "cdp", "chrome", "agents"]
 }
