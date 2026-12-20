@@ -58,23 +58,76 @@ pub fn install(home: &Path, exe: &Path, host_dirs: &[PathBuf]) -> Result<Install
     })
 }
 
-/// Dia reads Chrome's dir too (Phase 0 receipt: Dia 1.59 spawned the host registered there).
-pub fn default_host_dirs(user_home: &Path, macos: bool) -> Vec<PathBuf> {
-    let dir = if macos {
-        "Library/Application Support/Google/Chrome/NativeMessagingHosts"
+/// Per-user browser data dirs, relative to `~/Library/Application Support` on macOS and to
+/// `$XDG_CONFIG_HOME` (default `~/.config`) on Linux. Each browser reads only
+/// `<data dir>/NativeMessagingHosts`; Dia reads Chrome's (Phase 0 receipt: Dia 1.59 spawned the
+/// host registered there), so Chrome's comes first and is always written.
+const MACOS_BROWSERS: &[&str] = &[
+    "Google/Chrome",
+    "Google/Chrome Beta",
+    "Google/Chrome Dev",
+    "Google/Chrome Canary",
+    "Chromium",
+    "BraveSoftware/Brave-Browser",
+    "BraveSoftware/Brave-Browser-Beta",
+    "BraveSoftware/Brave-Browser-Nightly",
+    "Microsoft Edge",
+    "Microsoft Edge Beta",
+    "Microsoft Edge Dev",
+    "Vivaldi",
+];
+const LINUX_BROWSERS: &[&str] = &[
+    "google-chrome",
+    "google-chrome-beta",
+    "google-chrome-unstable",
+    "chromium",
+    "BraveSoftware/Brave-Browser",
+    "BraveSoftware/Brave-Browser-Beta",
+    "BraveSoftware/Brave-Browser-Nightly",
+    "microsoft-edge",
+    "microsoft-edge-beta",
+    "microsoft-edge-dev",
+    "vivaldi",
+    "vivaldi-snapshot",
+];
+
+/// Chrome's host dir, plus the dir of every other known browser whose data dir `exists`.
+pub fn default_host_dirs(
+    user_home: &Path,
+    xdg_config_home: Option<&Path>,
+    macos: bool,
+    exists: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let (root, browsers) = if macos {
+        (
+            user_home.join("Library/Application Support"),
+            MACOS_BROWSERS,
+        )
     } else {
-        ".config/google-chrome/NativeMessagingHosts"
+        let root = xdg_config_home
+            .filter(|p| p.is_absolute())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| user_home.join(".config"));
+        (root, LINUX_BROWSERS)
     };
-    vec![user_home.join(dir)]
+    browsers
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (i, root.join(b)))
+        .filter(|(i, data_dir)| *i == 0 || exists(data_dir))
+        .map(|(_, data_dir)| data_dir.join("NativeMessagingHosts"))
+        .collect()
 }
 
 pub fn run_install(home: &Path, host_dirs: Vec<PathBuf>) -> Result<String> {
     let exe = std::env::current_exe()
         .and_then(|p| p.canonicalize())
         .context("failed to resolve the surf executable path")?;
+    let macos = cfg!(target_os = "macos");
     let host_dirs = if host_dirs.is_empty() {
         let user_home = std::env::var("HOME").context("HOME env var not set")?;
-        default_host_dirs(Path::new(&user_home), cfg!(target_os = "macos"))
+        let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+        default_host_dirs(Path::new(&user_home), xdg.as_deref(), macos, Path::is_dir)
     } else {
         host_dirs
     };
@@ -84,13 +137,26 @@ pub fn run_install(home: &Path, host_dirs: Vec<PathBuf>) -> Result<String> {
         .iter()
         .map(|p| format!("  native host: {}", p.display()))
         .collect();
+    let (browsers, picker_hint, example) = if macos {
+        (
+            "Dia, Chrome, Brave, Edge",
+            "\n     (the folder picker hides dot folders: press Cmd+Shift+G and paste the path)",
+            "surf open https://example.com   (uses the connected browser; SURF_BRIDGE=dia to pick one)",
+        )
+    } else {
+        (
+            "Chrome, Chromium, Brave, Edge",
+            "\n     (the folder picker hides dot folders: press Ctrl+L or Ctrl+H)",
+            "surf open https://example.com   (uses the connected browser; SURF_BRIDGE=chrome to pick one)",
+        )
+    };
     Ok(format!(
         "surf bridge installed\n  extension: {ext}\n{manifests}\n\
-         next, once per browser (Dia, Chrome):\n  \
+         next, once per browser ({browsers}):\n  \
          1. open chrome://extensions and turn on Developer mode\n  \
-         2. click Load unpacked and pick {ext}\n     (the folder picker hides dot folders: press Cmd+Shift+G and paste the path)\n  \
+         2. click Load unpacked and pick {ext}{picker_hint}\n  \
          3. after upgrading surf, rerun `surf extension install` and click Reload on the extension\n\
-         then: SURF_BRIDGE=dia surf open https://example.com   (or SURF_BRIDGE=chrome)\n",
+         then: {example}\n",
         ext = out.extension_dir.display(),
         manifests = manifests.join("\n"),
     ))
@@ -216,15 +282,61 @@ mod tests {
     }
 
     #[test]
-    fn default_host_dir_is_chromes_on_macos_and_linux() {
-        let home = Path::new("/Users/u");
+    fn default_host_dirs_always_include_chromes() {
+        let home = Path::new("/home/u");
+        let none = |_: &Path| false;
         assert_eq!(
-            default_host_dirs(home, true),
+            default_host_dirs(home, None, true, none),
             [home.join("Library/Application Support/Google/Chrome/NativeMessagingHosts")]
         );
         assert_eq!(
-            default_host_dirs(home, false),
+            default_host_dirs(home, None, false, none),
             [home.join(".config/google-chrome/NativeMessagingHosts")]
+        );
+    }
+
+    #[test]
+    fn default_host_dirs_add_each_installed_browser_on_linux() {
+        let home = Path::new("/home/u");
+        let installed =
+            |p: &Path| p.ends_with("chromium") || p.ends_with("BraveSoftware/Brave-Browser");
+        assert_eq!(
+            default_host_dirs(home, None, false, installed),
+            [
+                home.join(".config/google-chrome/NativeMessagingHosts"),
+                home.join(".config/chromium/NativeMessagingHosts"),
+                home.join(".config/BraveSoftware/Brave-Browser/NativeMessagingHosts"),
+            ]
+        );
+    }
+
+    #[test]
+    fn default_host_dirs_follow_xdg_config_home_when_absolute() {
+        let home = Path::new("/home/u");
+        let all = |_: &Path| true;
+        let dirs = default_host_dirs(home, Some(Path::new("/cfg")), false, all);
+        assert_eq!(
+            dirs[0],
+            Path::new("/cfg/google-chrome/NativeMessagingHosts")
+        );
+        assert_eq!(dirs.len(), LINUX_BROWSERS.len());
+        let relative = default_host_dirs(home, Some(Path::new("cfg")), false, |_| false);
+        assert_eq!(
+            relative,
+            [home.join(".config/google-chrome/NativeMessagingHosts")]
+        );
+    }
+
+    #[test]
+    fn default_host_dirs_add_each_installed_browser_on_macos() {
+        let home = Path::new("/Users/u");
+        let installed = |p: &Path| p.ends_with("Microsoft Edge");
+        assert_eq!(
+            default_host_dirs(home, None, true, installed),
+            [
+                home.join("Library/Application Support/Google/Chrome/NativeMessagingHosts"),
+                home.join("Library/Application Support/Microsoft Edge/NativeMessagingHosts"),
+            ]
         );
     }
 

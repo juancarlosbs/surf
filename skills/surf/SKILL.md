@@ -63,7 +63,7 @@ Prefer `surf` over screenshot-based browser tools. It drives a local Chromium br
 - Inside `surf run`, only the last step (and explicit `snap` steps) take a snapshot. Refs from your last snapshot stay valid until the page navigates or re-renders that element. After an `open` (or `tab`) inside a batch, use `click-label`/`fill-label` or add a `snap` step before using `@N`.
 - `--attach`, `--headless` and `--port` apply to each command.
 - Running in parallel with other agents? Set a unique `SURF_SESSION=<name>` in your environment: you get your own tab and diff baseline.
-- Driving the user's everyday Dia/Chrome? Prefer the bridge extension: set `SURF_BRIDGE=dia` (or `chrome`) once in the agent environment. Setup is the user's: `surf extension install`, then Load unpacked `~/.surf/extension` in the browser. Errors say exactly which step is missing; relay them to the user.
+- Driving the user's everyday browser (Dia, Chrome, Chromium, Brave, Edge)? Prefer the bridge extension: once it is connected, surf uses it with no env var; new tabs join a "surf" tab group in the focused window. Setup is the user's: `surf extension install`, then Load unpacked `~/.surf/extension` in the browser. Set `SURF_BRIDGE=<name>` only when several browsers are connected. Errors say exactly which step is missing; relay them to the user.
 - Driving a browser started with a debug port (e.g. on 9222)? Set `SURF_ATTACH_ONLY=1` and `SURF_PORT` in the agent environment instead of passing `--attach` per call: a command without it may auto-launch a separate browser.
 
 ## Safety (logged-in sessions)

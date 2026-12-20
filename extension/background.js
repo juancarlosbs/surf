@@ -79,6 +79,29 @@ async function focusedWindowId() {
   return win?.id;
 }
 
+// Tabs surf opens join one "surf" tab group in the focused window, like Claude in Chrome, so
+// they sit next to the user's tabs instead of in a window of their own.
+const GROUP_TITLE = 'surf';
+let grouping = Promise.resolve();
+
+function joinSurfGroup(tab) {
+  // Serialized: two concurrent creates must not each start their own group.
+  const run = grouping.then(async () => {
+    const [group] = await chrome.tabGroups.query({ windowId: tab.windowId, title: GROUP_TITLE });
+    if (group) {
+      await chrome.tabs.group({ tabIds: [tab.id], groupId: group.id });
+      return;
+    }
+    const groupId = await chrome.tabs.group({
+      tabIds: [tab.id],
+      createProperties: { windowId: tab.windowId },
+    });
+    await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: 'cyan' });
+  });
+  grouping = run.catch(() => {});
+  return run;
+}
+
 const OPS = {
   'surf.hello': async () => ({ version: chrome.runtime.getManifest().version }),
   'surf.tabs.list': async () => {
@@ -88,8 +111,18 @@ const OPS = {
     return tabs.map((t) => tabInfo(t, focused));
   },
   'surf.tabs.create': async ({ url }) => {
-    const tab = await chrome.tabs.create({ url: url || 'about:blank', active: false });
-    return tabInfo(tab, await focusedWindowId());
+    const windowId = await focusedWindowId();
+    const props = { url: url || 'about:blank', active: false };
+    if (windowId !== undefined) props.windowId = windowId;
+    let tab = await chrome.tabs.create(props);
+    // Grouping is cosmetic: a browser without tab groups still gets the tab.
+    try {
+      await joinSurfGroup(tab);
+      tab = await chrome.tabs.get(tab.id);
+    } catch (err) {
+      console.warn(`surf bridge: could not group tab ${tab.id}: ${err?.message ?? err}`);
+    }
+    return tabInfo(tab, windowId);
   },
   'surf.tabs.close': async ({ tabId }) => {
     await chrome.tabs.remove(tabId);
