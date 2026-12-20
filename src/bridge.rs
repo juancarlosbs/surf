@@ -13,6 +13,8 @@ const BRIDGE_CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, PartialEq)]
 pub enum Selection {
+    /// `SURF_BRIDGE` unset: the bridge when a browser is connected, else the CDP port.
+    Prefer,
     Cdp,
     Browser(String),
     Auto,
@@ -20,7 +22,8 @@ pub enum Selection {
 
 pub fn parse_selection(raw: Option<&str>) -> Result<Selection> {
     match raw.map(str::trim) {
-        None | Some("" | "0" | "false") => Ok(Selection::Cdp),
+        None | Some("") => Ok(Selection::Prefer),
+        Some("0" | "false") => Ok(Selection::Cdp),
         Some("1" | "true" | "auto") => Ok(Selection::Auto),
         Some(name)
             if name
@@ -67,7 +70,12 @@ pub async fn resolve(home: &Path, browser: Option<&str>) -> Result<Bridge> {
     })
 }
 
-async fn resolve_auto(dir: &Path, ext_dir: &Path) -> Result<Bridge> {
+/// Whether any browser's native host answers under `home/bridge`.
+pub async fn any_connected(home: &Path) -> bool {
+    !live_sockets(&home.join("bridge")).await.is_empty()
+}
+
+async fn live_sockets(dir: &Path) -> Vec<(String, PathBuf)> {
     let mut live = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -79,9 +87,14 @@ async fn resolve_auto(dir: &Path, ext_dir: &Path) -> Result<Bridge> {
         }
     }
     live.sort();
+    live
+}
+
+async fn resolve_auto(dir: &Path, ext_dir: &Path) -> Result<Bridge> {
+    let mut live = live_sockets(dir).await;
     match live.len() {
         0 => bail!(
-            "no extension bridge connected (no live socket in {}): run `surf extension install`, load {} in Dia or Chrome (chrome://extensions > Developer mode > Load unpacked), and keep the browser open",
+            "no extension bridge connected (no live socket in {}): run `surf extension install`, load {} in your browser (chrome://extensions > Developer mode > Load unpacked), and keep the browser open",
             dir.display(),
             ext_dir.display()
         ),
@@ -233,8 +246,9 @@ pub(crate) mod tests {
 
     #[test]
     fn parses_bridge_selection_from_env_value() {
-        assert_eq!(parse_selection(None).unwrap(), Selection::Cdp);
-        assert_eq!(parse_selection(Some("")).unwrap(), Selection::Cdp);
+        assert_eq!(parse_selection(None).unwrap(), Selection::Prefer);
+        assert_eq!(parse_selection(Some("")).unwrap(), Selection::Prefer);
+        assert_eq!(parse_selection(Some("false")).unwrap(), Selection::Cdp);
         assert_eq!(parse_selection(Some("0")).unwrap(), Selection::Cdp);
         assert_eq!(parse_selection(Some("1")).unwrap(), Selection::Auto);
         assert_eq!(parse_selection(Some("auto")).unwrap(), Selection::Auto);
@@ -276,6 +290,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn auto_picks_the_only_live_browser_and_refuses_to_guess_between_two() {
         let home = temp_home("auto");
+        assert!(!any_connected(&home).await);
         let err = resolve(&home, None).await.err().unwrap();
         assert!(
             format!("{err:#}").contains("no extension bridge connected"),
@@ -285,6 +300,8 @@ pub(crate) mod tests {
         fake_host(&home.join("bridge/dia.sock"), |_| json!({"result": {}}));
         make_stale_socket(&home.join("bridge/old.sock")).await;
         assert_eq!(resolve(&home, None).await.unwrap().browser, "dia");
+
+        assert!(any_connected(&home).await);
 
         fake_host(&home.join("bridge/chrome.sock"), |_| json!({"result": {}}));
         let err = resolve(&home, None).await.err().unwrap();

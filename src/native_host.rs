@@ -80,20 +80,28 @@ fn log_failure(path: &Path, err: &anyhow::Error) {
 type Routes = Arc<Mutex<HashMap<u64, mpsc::UnboundedSender<Value>>>>;
 
 /// Dia and Chrome both read Chrome's NativeMessagingHosts dir (Phase 0 receipt), so the host
-/// names its socket after the browser that spawned it.
+/// names its socket after the browser that spawned it. Known browsers get the same short name on
+/// macOS and Linux (`ps -o comm=` gives the executable's file name, cut to 15 bytes on Linux).
 pub fn browser_name_from_exe(exe: &str) -> String {
     let base = Path::new(exe.trim())
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("browser")
         .to_lowercase();
-    if base == "google chrome" || base == "chrome" {
-        return "chrome".into();
-    }
-    base.split(|c: char| !c.is_ascii_alphanumeric())
+    let slug = base
+        .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
-        .join("-")
+        .join("-");
+    match slug.as_str() {
+        "google-chrome" | "chrome" => "chrome",
+        "chromium" | "chromium-browser" => "chromium",
+        "brave" | "brave-browser" => "brave",
+        "msedge" | "microsoft-edge" => "edge",
+        "vivaldi" | "vivaldi-bin" => "vivaldi",
+        _ => return slug,
+    }
+    .into()
 }
 
 pub fn check_origin(origin: Option<&str>, expected: &str) -> Result<()> {
@@ -444,9 +452,15 @@ pub(crate) mod tests {
         );
         assert_eq!(browser_name_from_exe("/opt/google/chrome/chrome"), "chrome");
         assert_eq!(
-            browser_name_from_exe("/usr/bin/Brave Browser"),
-            "brave-browser"
+            browser_name_from_exe("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+            "brave"
         );
+        assert_eq!(browser_name_from_exe("brave"), "brave");
+        assert_eq!(browser_name_from_exe("chromium"), "chromium");
+        assert_eq!(browser_name_from_exe("msedge"), "edge");
+        assert_eq!(browser_name_from_exe("Microsoft Edge"), "edge");
+        assert_eq!(browser_name_from_exe("vivaldi-bin"), "vivaldi");
+        assert_eq!(browser_name_from_exe("Arc"), "arc");
     }
 
     async fn start_host(name: &str) -> PathBuf {

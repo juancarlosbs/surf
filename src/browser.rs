@@ -115,6 +115,11 @@ pub fn find_browser_binary() -> Result<PathBuf> {
             "/usr/bin/chromium",
             "/usr/bin/chromium-browser",
             "/usr/bin/brave-browser",
+            "/usr/bin/brave",
+            "/usr/bin/microsoft-edge-stable",
+            "/usr/bin/microsoft-edge",
+            "/usr/bin/vivaldi-stable",
+            "/snap/bin/chromium",
         ]
     };
 

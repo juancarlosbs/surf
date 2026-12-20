@@ -26,7 +26,7 @@ Claude Code: install the plugin (skill + a startup check that offers to install 
 
 Other agents: copy [`skills/surf/SKILL.md`](skills/surf/SKILL.md) into the agent's skills or instructions.
 
-Prebuilt for macOS (arm64, x64) and Linux (x64, arm64; static musl). Installs to `~/.local/bin` (`SURF_INSTALL_DIR` to change, `SURF_VERSION=v0.1.0` to pin). From source: `cargo install --git https://github.com/juancarlosbs/surf`.
+Prebuilt for macOS (arm64, x64) and Linux (x64, arm64; static musl; e2e-tested on Arch Linux ARM). Installs to `~/.local/bin` (`SURF_INSTALL_DIR` to change, `SURF_VERSION=v0.1.0` to pin). From source: `cargo install --git https://github.com/juancarlosbs/surf`.
 
 ## Quick Start
 
@@ -44,22 +44,25 @@ surf drives a Chromium browser over CDP. Pick one setup:
 
 ### A. Your everyday browser, via the surf bridge extension (recommended)
 
-Drives the Dia or Chrome you already use, with its logins and tabs. No debug flag, no second profile, no `chrome://inspect` toggle.
+Drives the browser you already use (Dia, Chrome, Chromium, Brave, Edge, Vivaldi), with its logins and tabs. No debug flag, no second profile, no `chrome://inspect` toggle, no extra window.
 
 ```bash
 surf extension install          # writes ~/.surf/extension and registers the native host
 ```
 
-Then, once per browser: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick `~/.surf/extension` (the macOS folder picker hides dot folders: press ⌘⇧G and paste the path). Keep the browser open and set the bridge in the agent environment:
+Then, once per browser: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick `~/.surf/extension`. The folder picker hides dot folders: on macOS press ⌘⇧G and paste the path; on Linux press Ctrl+L and paste it. Keep the browser open:
 
 ```bash
-export SURF_BRIDGE=dia          # or chrome; 1/auto picks the only connected browser
-surf open https://github.com
+surf open https://github.com    # uses the connected browser
+export SURF_BRIDGE=chrome       # only to pick one when several are connected (dia, chromium, brave, edge, ...)
 ```
 
 After upgrading surf, rerun `surf extension install` and click **Reload** on the extension; surf refuses to run against a mismatched extension version and says so.
 
-How it works: the extension uses `chrome.debugger` on the tabs surf drives. The browser starts `surf native-host` through native messaging, and each `surf` command talks to it over a unix socket (`~/.surf/bridge/<browser>.sock`). Dia reads Chrome's `NativeMessagingHosts` dir, so one install covers both.
+How it works: the extension uses `chrome.debugger` on the tabs surf drives. The browser starts `surf native-host` through native messaging, and each `surf` command talks to it over a unix socket (`~/.surf/bridge/<browser>.sock`). `surf extension install` registers the host in Chrome's `NativeMessagingHosts` dir (Dia reads it too) and in that of every other browser it finds installed (`~/Library/Application Support/<browser>` on macOS, `$XDG_CONFIG_HOME/<browser>` on Linux, default `~/.config`); install a browser later, rerun it.
+
+- With `SURF_BRIDGE` unset, surf uses the bridge whenever a browser is connected and the CDP port otherwise. `SURF_BRIDGE=0` (or `--attach`) forces the CDP port.
+- Tabs surf opens land in the focused window, in a cyan tab group named **surf**, next to your own tabs.
 
 - The browser shows a "surf bridge started debugging this browser" bar while surf is attached. Clicking Cancel detaches; the next command reattaches.
 - The default session drives the focused tab of the focused window. Other sessions (`SURF_SESSION`) open their own background tab.
@@ -93,6 +96,11 @@ Start it with remote debugging, then attach:
 
 # Dia, Arc and other Chromium browsers: quit it, then relaunch with the flag.
 "/Applications/Dia.app/Contents/MacOS/Dia" --remote-debugging-port=9222
+
+# Linux: same rule, quit the browser first.
+google-chrome-stable --remote-debugging-port=9222 --user-data-dir="$HOME/.chrome-surf"
+chromium --remote-debugging-port=9222 --user-data-dir="$HOME/.chrome-surf"
+# Arch reads ~/.config/chromium-flags.conf (chrome-flags.conf for Chrome): put flags there to keep them.
 
 export SURF_ATTACH_ONLY=1 SURF_PORT=9222   # never launch a second browser
 surf tabs
@@ -140,11 +148,11 @@ Caveats: measured with this feature's spike prototype (same CLI surface and tran
 
 ## Environment Variables
 
-- `SURF_BRIDGE` — drive your everyday browser through the bridge extension: `dia`, `chrome`, or `1`/`auto` for the only connected one; unset uses the CDP port
+- `SURF_BRIDGE` — drive your everyday browser through the bridge extension: a browser name (`dia`, `chrome`, `chromium`, `brave`, `edge`, `vivaldi`), `1`/`auto` for the only connected one, `0` for the CDP port; unset uses the bridge when a browser is connected, else the CDP port
 - `SURF_PORT` — CDP port (default: `9222`)
 - `SURF_HEADLESS` — launch headless when auto-starting (`1`/`0`, `true`/`false`)
 - `SURF_ATTACH_ONLY` — never launch a browser, only attach (`1`/`0`)
-- `SURF_BROWSER` — custom Chromium binary path
+- `SURF_BROWSER` — custom Chromium binary path (default: the first of Chrome, Brave, Chromium, Arc, Edge, Dia on macOS; Chrome, Chromium, Brave, Edge, Vivaldi in `/usr/bin` on Linux)
 - `SURF_HOME` — session state (`sessions/`), launched-browser record (`browser.json`), `browser.log` and persistent profile directory (default: `~/.surf`)
 - `SURF_SESSION` — session name (default `default`); see below
 - `SURF_TIMEOUT_MS` — per-CDP-call timeout in ms (default: `15000`)

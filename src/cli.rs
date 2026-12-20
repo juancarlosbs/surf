@@ -29,7 +29,8 @@ pub struct Cli {
     pub session: String,
 
     /// Drive your everyday browser through the surf bridge extension instead of a CDP port:
-    /// a browser name (dia, chrome), or 1/auto for the only connected one (env: SURF_BRIDGE)
+    /// a browser name (dia, chrome), 1/auto for the only connected one, 0 for the CDP port.
+    /// Unset: the bridge when a browser is connected, else the CDP port (env: SURF_BRIDGE)
     #[arg(long, env = "SURF_BRIDGE", global = true)]
     pub bridge: Option<String>,
 
@@ -132,7 +133,7 @@ pub enum Command {
     Eval { expr: String },
     /// Opt-in PNG screenshot (use only when visual check is required)
     Screenshot { path: Option<String> },
-    /// Set up the extension bridge that drives your everyday Dia/Chrome without a debug port
+    /// Set up the extension bridge that drives your everyday browser without a debug port
     Extension {
         #[command(subcommand)]
         action: ExtensionAction,

@@ -81,8 +81,12 @@ impl Backend {
     async fn from_config(cfg: &Config) -> Result<Self> {
         let browser = match bridge::parse_selection(cfg.bridge.as_deref())? {
             Selection::Cdp => return Ok(Self::Cdp { port: cfg.port }),
+            // --attach names a CDP port, so it wins over a connected extension.
+            Selection::Prefer if cfg.attach_only || !bridge::any_connected(&cfg.home_dir).await => {
+                return Ok(Self::Cdp { port: cfg.port });
+            }
             Selection::Browser(name) => Some(name),
-            Selection::Auto => None,
+            Selection::Prefer | Selection::Auto => None,
         };
         let bridge = bridge::resolve(&cfg.home_dir, browser.as_deref()).await?;
         let hello = bridge.call("surf.hello", json!({})).await?;
